@@ -1,0 +1,5 @@
+references/
+outputs/
+test-results/
+**/bin/
+**/obj/
