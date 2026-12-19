@@ -24,7 +24,7 @@ How much a benchmark records. Each one adds to the one before.
 - **Quick:** FPS, 1% and 0.1% lows, frame times, CPU and memory, hitches (frames far slower than the ones around them), freezes, garbage collection pauses and log errors.
 - **Standard:** adds where each frame's time goes, what caused each hitch, memory trend, object counts, server stats, and render, network and world counts.
 - **Full:** adds the mod patch list and a position timeline, sampled twice a second.
-- **Diagnose:** Standard plus the mod patch list and a ranking of every mod by the time it costs per frame. Its probes slow the game, so compare its FPS only with other Diagnose runs.
+- **Diagnose:** Standard plus the mod patch list and a ranking of every mod by the time its own code takes per frame (cost only: time a mod saves by skipping or rewriting game code is not counted). Its probes slow the game, so compare its FPS only with other Diagnose runs.
 - **Custom:** your own pick, made by ticking tools on the Tools tab or switches under Settings > Collection.
 
 ## Tools

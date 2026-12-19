@@ -848,7 +848,7 @@ namespace ValheimPerformanceMonitor
                     case "Quick": return "Quick: frame times, CPU and memory, hitches, log errors. About 1% overhead.";
                     case "Standard": return "Standard: adds frame breakdown, hitch causes, memory trend, render, network and world counts.";
                     case "Full": return "Full: adds the mod patch list and a position timeline, sampled twice a second.";
-                    case "Diagnose": return "<color=#F0B34A>Diagnose: ranks each mod's cost per frame. Probes add load; compare FPS only with Diagnose runs.</color>";
+                    case "Diagnose": return "<color=#F0B34A>Diagnose: ranks the time each mod's own code takes per frame (cost only, not time it saves). Probes add load; compare FPS only with Diagnose runs.</color>";
                     default: return "Custom: uses the switches under Collection in Settings.";
                 }
             }

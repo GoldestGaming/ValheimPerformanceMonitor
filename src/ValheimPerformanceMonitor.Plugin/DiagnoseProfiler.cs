@@ -572,16 +572,18 @@ namespace ValheimPerformanceMonitor
             {
                 "Self time excludes time in other probed methods. Probe cost is calibrated and subtracted; results under the noise floor read 'too small to tell'.",
                 "Main thread only. Very small methods the JIT already inlined into their callers cannot be timed.",
-                "A mod that replaces game code (a prefix that skips the original) is charged for that work; vanilla time it saves is not credited. Use an A/B comparison for net impact.",
+                "A mod that replaces game code (a prefix that skips the original, or a transpiler) is charged for that work; vanilla time it saves is not credited. Compare normal runs with and without the mod for net impact.",
                 "Probes add the estimated probe cost to each frame; compare mods by the ranking, not by this run's FPS."
             };
             export.Files.Add(new ExtraFile("diagnose.csv", w => WriteMethods(w, input)));
             lines.Add(string.Format(CultureInfo.InvariantCulture, "Diagnose: {0} methods probed in {1} mods, probe cost about {2:F2} ms/frame", patched.Count - FirstTarget, ranks.Count, probeMs)
                 + (skippedUnresolved > 0 ? "; " + skippedUnresolved + " skipped because they need a mod that is not installed" : "")
                 + (skippedMenuOnly > 0 ? "; " + skippedMenuOnly + " main-menu patches not probed (they do not run in a world)" : ""));
+            if (ranks.Count > 0) lines.Add("Time in mod code (cost only; time a mod saves by skipping or rewriting game code is not counted):");
             foreach (OwnerRank r in ranks.Take(5))
-                lines.Add(string.Format(CultureInfo.InvariantCulture, "  {0}: {1} ms/frame ({2})", r.Owner,
-                    r.Confidence == DiagnoseRanking.TooSmall ? "<" + r.NoiseFloorMs.ToString("F3", CultureInfo.InvariantCulture) : r.SelfMsPerFrame.ToString("F3", CultureInfo.InvariantCulture), r.Confidence));
+                lines.Add(string.Format(CultureInfo.InvariantCulture, "  {0}: {1} ms/frame ({2}){3}", r.Owner,
+                    r.Confidence == DiagnoseRanking.TooSmall ? "<" + r.NoiseFloorMs.ToString("F3", CultureInfo.InvariantCulture) : r.SelfMsPerFrame.ToString("F3", CultureInfo.InvariantCulture), r.Confidence,
+                    r.Transpilers > 0 ? ", rewrites " + r.Transpilers + (r.Transpilers == 1 ? " game method" : " game methods") : ""));
             if (measureAlloc) AllocationLines(d, ranks, lines);
 
             try { AssetMemory.Estimate(export, d, lines); }

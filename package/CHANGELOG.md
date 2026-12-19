@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2
+
+- Diagnose: the ranking is now called "Time in mod code" and says it counts cost only. A mod that skips or rewrites game code, such as a performance mod, can save more than it costs, so a high place in the ranking is not a reason to remove it. Each listed mod shows how many game methods it rewrites.
+- Hotkeys: the key-conflict list updates when any mod's keys change, not only VPM's, and leaves out the copies of other mods' keys that a key manager mod keeps.
+- Smaller icon; the download is about 85 kB smaller.
+
 ## 1.0.1
 
 - New plugin ID `GoodEnoughForNow.ValheimPerformanceMonitor`, and the API namespace is now `ValheimPerformanceMonitor.Api`. Mods that add tools need to update their `BepInDependency` and `using` lines.

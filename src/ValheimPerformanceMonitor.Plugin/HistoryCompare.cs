@@ -74,9 +74,14 @@ namespace ValheimPerformanceMonitor
             if (mods != null)
             {
                 var measured = mods.Where(m => (string)m["confidence"] != DiagnoseRanking.TooSmall).Take(3).ToList();
-                Group(text, "Costliest mods", measured.Count == 0 ? "none above the noise floor" : null);
+                Group(text, "Time in mod code", measured.Count == 0 ? "none above the noise floor" : "cost only; time saved in game code is not counted");
                 foreach (JToken mod in measured)
-                    text.Append((string)mod["mod"]).Append("  <color=#B8AE9C>·</color>  ").Append(((double?)mod["selfMsPerFrame"] ?? 0).ToString("F2", Inv)).Append(" ms/frame\n");
+                {
+                    int rewritten = (int?)mod["transpilers"] ?? 0;
+                    text.Append((string)mod["mod"]).Append("  <color=#B8AE9C>·</color>  ").Append(((double?)mod["selfMsPerFrame"] ?? 0).ToString("F2", Inv)).Append(" ms/frame");
+                    if (rewritten > 0) text.Append("  <color=#B8AE9C>·  rewrites ").Append(rewritten.ToString(Inv)).Append(rewritten == 1 ? " game method" : " game methods").Append("</color>");
+                    text.Append('\n');
+                }
             }
             List<string> flags = Flags(r);
             if (flags.Count > 0)
@@ -346,7 +351,7 @@ namespace ValheimPerformanceMonitor
             return result.Collection as JObject ?? JObject.FromObject(result.Collection);
         }
 
-        // Last Result line: scenario, profile, preset and, for Diagnose runs, the costliest measurable mod.
+        // Last Result line: scenario, profile, preset and, for Diagnose runs, the mod with the most measurable time in its own code.
         public static string ResultLine(BenchmarkResult result)
         {
             JObject collection = CollectionOf(result);
@@ -356,7 +361,7 @@ namespace ValheimPerformanceMonitor
             if (mods == null) return line;
             JToken top = mods.FirstOrDefault(m => (string)m["confidence"] != DiagnoseRanking.TooSmall);
             return line + "  ·  " + (top == null ? "no mod above the noise floor" :
-                "top mod " + (string)top["mod"] + " " + ((double?)top["selfMsPerFrame"] ?? 0).ToString("F2", Inv) + " ms/frame");
+                "most time in mod code: " + (string)top["mod"] + " " + ((double?)top["selfMsPerFrame"] ?? 0).ToString("F2", Inv) + " ms/frame");
         }
 
         private static string Name(string value) { return string.IsNullOrWhiteSpace(value) ? "Default" : value; }
