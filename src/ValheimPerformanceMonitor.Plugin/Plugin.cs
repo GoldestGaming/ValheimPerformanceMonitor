@@ -24,7 +24,10 @@ namespace ValheimPerformanceMonitor
     {
         public const string ToolVersion = VersionInfo.Tool;
         internal static bool MenuInputBlocked { get; private set; }
-        private ConfigEntry<KeyboardShortcut> toggle, overlayKey, menuKey;
+        private ConfigEntry<KeyboardShortcut> toggle, overlayKey, menuKey, detailKey;
+        private ConfigEntry<bool> replaceF2;
+        // Which overlay level shows: OverlayDetail.Compact, Performance or Network.
+        private int overlayLevel;
         private Stopwatch overlayTimer;
         private ConfigEntry<int> keepRuns;
         private bool confirmCleanup;
@@ -121,6 +124,7 @@ namespace ValheimPerformanceMonitor
             toggle = Config.Bind("Controls", "StartStop", new KeyboardShortcut(KeyCode.F8), "Start a benchmark; press again to stop or cancel warm-up.");
             overlayKey = Config.Bind("Controls", "Overlay", new KeyboardShortcut(KeyCode.F9), "Show or hide the overlay.");
             menuKey = Config.Bind("Controls", "MainMenu", new KeyboardShortcut(KeyCode.F10), "Open or close the menu.");
+            detailKey = Config.Bind("Controls", "OverlayDetail", new KeyboardShortcut(KeyCode.F2), "Step the overlay through its levels: compact, performance (where frame time goes), network (what Valheim's F2 panel shows), hidden.");
             keepRuns = Config.Bind("Storage", "KeepNewestRuns", 20, new ConfigDescription("Keep this many completed unprotected runs across all dates/scenarios. 0 keeps everything. Cleanup runs only after successful export. Add KEEP.txt to a run folder to preserve it.", new AcceptableValueRange<int>(0, 1000)));
             scenario = Config.Bind("Benchmark", "Name", "", "Scenario label; blank shows as Default.");
             profile = Config.Bind("Benchmark", "Profile", "",
@@ -160,6 +164,9 @@ namespace ValheimPerformanceMonitor
                 collectorToggles[collector] = Config.Bind("Collection", CollectionPresets.Key(collector), (quick & collector) != 0,
                     "Custom only: record " + CollectionPresets.Label(collector) + ".");
             showBenchmarkStatus = Config.Bind("Overlay", "ShowBenchmarkStatus", true, "Show an independent benchmark countdown and brief completion message. Applied at the next benchmark; disable for UI-free recording.");
+            replaceF2 = Config.Bind("Overlay", "ReplaceF2", true, "Keep Valheim's F2 panel closed: F2 (and the controller combination for it) steps through the VPM overlay levels instead. Turn off to get the vanilla panel back, including its Kick buttons; then give Controls > OverlayDetail another key.");
+            F2Replacement.Set(replaceF2.Value);
+            replaceF2.SettingChanged += OnReplaceF2Changed;
             overlayBorderColor = Config.Bind("Overlay", "BorderColor", new Color(1f, 0.65f, 0.15f, 1f), "Overlay top-edge accent color (default amber); the main rounded border stays dark.");
             VpmApi.ErrorSink = message => Logger.LogWarning(message);
             VpmApi.MarkSink = label => { if (collection != null && collection.Tools != null) collection.Tools.Mark(label); };
@@ -171,12 +178,13 @@ namespace ValheimPerformanceMonitor
             toggle.SettingChanged += OnHotkeyChanged;
             overlayKey.SettingChanged += OnHotkeyChanged;
             menuKey.SettingChanged += OnHotkeyChanged;
+            detailKey.SettingChanged += OnHotkeyChanged;
             RefreshOverlay(Clock, 0);
             guiDriver = gameObject.AddComponent<GuiDriver>();
             guiDriver.Owner = this;
             SceneManager.activeSceneChanged += OnSceneChanged;
             SceneManager.sceneLoaded += OnSceneLoaded;
-            Logger.LogInfo("Valheim Performance Monitor " + ToolVersion + ": " + toggle.Value + " Start/Stop Benchmark, " + overlayKey.Value + " Overlay, " + menuKey.Value + " Menu.");
+            Logger.LogInfo("Valheim Performance Monitor " + ToolVersion + ": " + toggle.Value + " Start/Stop Benchmark, " + overlayKey.Value + " Overlay, " + detailKey.Value + " Overlay detail, " + menuKey.Value + " Menu.");
         }
 
         private void Update()
@@ -291,6 +299,14 @@ namespace ValheimPerformanceMonitor
                 overlayTimer = overlay ? Stopwatch.StartNew() : null;
                 if (capture.IsRecording) quality += "overlay_toggled;";
             }
+            if (!mainMenuOpen && (detailKey.Value.IsDown() || (replaceF2.Value && OverlayDetail.VanillaKeyDown())))
+            {
+                // Hidden -> compact -> performance -> network -> hidden; the overlay key keeps the level.
+                if (!overlay) { overlay = true; overlayLevel = OverlayDetail.Compact; overlayTimer = Stopwatch.StartNew(); }
+                else if (++overlayLevel >= OverlayDetail.Levels) { overlay = false; overlayLevel = OverlayDetail.Compact; }
+                nextText = 0;
+                if (capture.IsRecording) quality += "overlay_toggled;";
+            }
             if (unpatching != null && !capture.IsRecording && !preparing && unpatching.UnpatchStep(0.02))
             {
                 Logger.LogInfo("Diagnose probes removed in " + (Clock - unpatchStarted).ToString("F1", CultureInfo.InvariantCulture) + " s.");
@@ -312,6 +328,7 @@ namespace ValheimPerformanceMonitor
                 rollingIndex = (rollingIndex + 1) % rolling.Length;
                 rollingCount = Math.Min(rollingCount + 1, rolling.Length);
             }
+            OverlayDetail.Track(drawOverlay && overlayLevel == OverlayDetail.Performance, ms);
             if (drawOverlay && now >= nextText)
             {
                 RefreshOverlay(now, ms);
@@ -322,10 +339,11 @@ namespace ValheimPerformanceMonitor
         {
             nextText = now + 0.25;
             text = string.Format(CultureInfo.InvariantCulture,
-                    "Valheim Performance Monitor " + ToolVersion + "\n" + hotkeyText + "\nLast frame: {0:F1} ms | {1:F0} FPS\nLast {2} frames: {3:F1} FPS\n{4}{5}",
+                    "Valheim Performance Monitor " + ToolVersion + "\n" + hotkeyText + "\nLast frame: {0:F1} ms | {1:F0} FPS\nLast {2} frames: {3:F1} FPS\n{4}{6}{5}",
                     ms, ms > 0 ? 1000 / ms : 0, rollingCount, rollingSum > 0 ? 1000 * rollingCount / rollingSum : 0,
                     preparing ? WarmupText() : unpatching != null ? "Removing Diagnose probes: " + unpatching.ProbesLeft.ToString(CultureInfo.InvariantCulture) + " left (FPS stays low until done)" : ToolActivity() ?? "Ready",
-                    string.IsNullOrEmpty(lastSummary) ? "" : "\n\n" + lastSummary.TrimEnd());
+                    string.IsNullOrEmpty(lastSummary) ? "" : "\n\n" + lastSummary.TrimEnd(),
+                    overlayLevel == OverlayDetail.Performance ? "\n\n" + OverlayDetail.PerformanceText() : overlayLevel == OverlayDetail.Network ? "\n\n" + OverlayDetail.NetworkText() : "");
                 adaptiveOverlay.SetText(text);
         }
 
@@ -382,6 +400,11 @@ namespace ValheimPerformanceMonitor
         // Used by tools that run benchmarks themselves (scripted routes).
         internal string ScenarioOverride;
         internal float SecondsOverride;
+        internal bool MenuOpen { get { return mainMenuOpen; } }
+        internal bool DiagnoseProbesActive { get { return unpatching != null; } }
+        internal void CloseMenuFromTool() { CloseMainMenu(); }
+        // A tool that the menu interrupted shows its page, with the partial result, in the menu just opened.
+        internal void ShowToolInMenu(VpmTool tool) { if (mainMenuOpen && nativeMenu != null) nativeMenu.ShowTool(tool); }
         internal bool BenchmarkBusy { get { return preparing || capture.IsRecording || pendingExport != null; } }
         internal float BenchmarkSeconds { get { return seconds.Value; } }
         internal string LatestRunFolder { get { return latestSavedResultDirectory; } }
@@ -518,6 +541,7 @@ namespace ValheimPerformanceMonitor
 
         private void RemoveProbesNow()
         {
+            ImpactGate.Restore();
             EndCollection(true);
             if (unpatching != null) { unpatching.Dispose(); unpatching = null; }
         }
@@ -880,6 +904,9 @@ namespace ValheimPerformanceMonitor
             toggle.SettingChanged -= OnHotkeyChanged;
             overlayKey.SettingChanged -= OnHotkeyChanged;
             menuKey.SettingChanged -= OnHotkeyChanged;
+            detailKey.SettingChanged -= OnHotkeyChanged;
+            replaceF2.SettingChanged -= OnReplaceF2Changed;
+            F2Replacement.Set(false);
             RemoveProbesNow();
             environmentLock.ReleaseNow();
             benchmarkStatus.DisposeUI();
@@ -1313,12 +1340,14 @@ namespace ValheimPerformanceMonitor
             RefreshOverlay(Clock, (double)Time.unscaledDeltaTime * 1000);
         }
 
+        private void OnReplaceF2Changed(object sender, EventArgs args) { F2Replacement.Set(replaceF2.Value); }
+
         private void OnHotkeyChanged(object sender, EventArgs args) { if (KeysTool.Instance != null) KeysTool.Instance.Stale(); RefreshHotkeyText(); nextText = 0; }
         // The Hotkeys tool found (or stopped finding) other mods on VPM's keys.
         internal void HotkeysScanned() { RefreshHotkeyText(); nextText = 0; }
         private void RefreshHotkeyText()
         {
-            hotkeyText = toggle.Value + " Benchmark | " + overlayKey.Value + " Overlay | " + menuKey.Value + " Menu" + KeysTool.OverlayNote;
+            hotkeyText = toggle.Value + " Benchmark | " + overlayKey.Value + " Overlay | " + detailKey.Value + " Detail | " + menuKey.Value + " Menu" + KeysTool.OverlayNote;
         }
 
         private void PrepareStatusUI()

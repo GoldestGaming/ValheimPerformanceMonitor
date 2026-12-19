@@ -11,6 +11,7 @@ namespace ValheimPerformanceMonitor.Tools
         private static GraphsTool graphs;
         private static MemoryTrendTool memory;
         private static MemoryByModTool memoryByMod;
+        private static ModImpactTool modImpact;
         private static bool hooks, server;
 
         public static void RegisterAll(Plugin plugin)
@@ -37,6 +38,8 @@ namespace ValheimPerformanceMonitor.Tools
             Add(memory);
             Add(new GcTool());
             Add(memoryByMod);
+            modImpact = new ModImpactTool();
+            Add(modImpact);
             Add(patches);
             Add(census);
             Add(report);
@@ -69,6 +72,7 @@ namespace ValheimPerformanceMonitor.Tools
             if (graphs != null) graphs.Shutdown();
             if (memory != null) memory.Shutdown();
             if (memoryByMod != null) memoryByMod.Shutdown();
+            if (modImpact != null) modImpact.Shutdown();
             if (hooks) GameHooks.Uninstall();
             if (server) ServerStats.Uninstall();
             hooks = server = false;

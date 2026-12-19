@@ -54,16 +54,10 @@ namespace ValheimPerformanceMonitor
         private int lastGcCount;
         private readonly Func<Assembly, bool> isModAssembly;
 
-        // Crash guard. A method that cannot be compiled (for example one that needs a mod that is not
-        // installed) closes the game inside Harmony.Patch, where no exception can be caught. The method
-        // being patched is written to a file first; if the game dies, the next Diagnose finds the file,
-        // adds the method to the skip list and leaves it alone from then on.
-        private static readonly string GuardPath = Path.Combine(Plugin.OutputRoot, "diagnose-patching.txt");
-        internal static readonly string SkipPath = Path.Combine(Plugin.OutputRoot, "diagnose-skip.txt");
+        // Methods the game closed on while being patched (see PatchGuard).
         private HashSet<string> skipKeys = new HashSet<string>(StringComparer.Ordinal);
         private int skippedAfterCrash, skippedUnresolved, skippedMenuOnly;
         private string newlySkipped, newlySkippedType;
-        private FileStream guard;
 
         private struct Target { public MethodBase Method; public string Name; public int Owner; public string Kind; public string Key; }
 
@@ -116,7 +110,7 @@ namespace ValheimPerformanceMonitor
                 {
                     try
                     {
-                        WriteGuard(target.Key + "\n" + target.Name);
+                        PatchGuard.Write(target.Key, target.Name);
                         harmony.Patch(target.Method, prefix: prefix, finalizer: finalizer);
                         patched.Add(target.Method);
                     }
@@ -129,7 +123,7 @@ namespace ValheimPerformanceMonitor
                 }
                 if (Clock >= end) return false;
             }
-            ClearGuard();
+            PatchGuard.Clear();
             calibrated = Calibrate();
             prepared = true;
             return true;
@@ -138,7 +132,7 @@ namespace ValheimPerformanceMonitor
         // Called when a preparation step throws: probes stop recording and the run goes ahead without per-mod data.
         public void Abort(Exception ex)
         {
-            ClearGuard();
+            PatchGuard.Clear();
             recording = false;
             calibrated = false;
             prepared = true;
@@ -243,88 +237,16 @@ namespace ValheimPerformanceMonitor
             try { if (method.GetMethodBody() == null) return; } catch (Exception) { return; }
             IntPtr handle = method.MethodHandle.Value;
             if (ids.ContainsKey(handle)) return;
-            string key = MethodKey(method);
+            string key = PatchGuard.MethodKey(method);
             if (key == null) { skippedUnresolved++; return; }
-            if (skipKeys.Contains(key) || skipKeys.Contains(TypeKey(key))) { skippedAfterCrash++; return; }
+            if (PatchGuard.Skipped(skipKeys, key)) { skippedAfterCrash++; return; }
             ids[handle] = targets.Count;
             targets.Add(new Target { Method = method, Name = name, Owner = OwnerIndex(owner), Kind = kind, Key = key });
         }
 
-        // Stable across game starts: assembly, type, name and parameter types.
-        internal static string MethodKey(MethodBase method)
-        {
-            try
-            {
-                Type type = method.DeclaringType;
-                string args = string.Join(",", method.GetParameters().Select(p => p.ParameterType.FullName ?? p.ParameterType.Name).ToArray());
-                return (type != null ? type.Assembly.GetName().Name + "|" + type.FullName : "?") + "|" + method.Name + "(" + args + ")";
-            }
-            catch (Exception) { return null; }
-        }
-
-        // "assembly|type" of a method key. The crash comes from a class-level failure in Mono, so
-        // every method of that type in that mod would close the game the same way.
-        internal static string TypeKey(string methodKey)
-        {
-            int first = methodKey.IndexOf('|');
-            int second = first < 0 ? -1 : methodKey.IndexOf('|', first + 1);
-            return second < 0 ? methodKey : methodKey.Substring(0, second);
-        }
-
         private void LoadSkips()
         {
-            skipKeys = new HashSet<string>(StringComparer.Ordinal);
-            try
-            {
-                if (File.Exists(GuardPath))
-                {
-                    // The last Diagnose never finished patching: the game closed on this method.
-                    string[] crashed = File.ReadAllLines(GuardPath);
-                    File.Delete(GuardPath);
-                    if (crashed.Length > 0 && crashed[0].Trim().Length > 0)
-                    {
-                        if (!File.Exists(SkipPath))
-                            File.WriteAllText(SkipPath, "# Types Diagnose will not probe (mod assembly|type): the game closed while one of their methods was being patched.\n# Delete a line to try that type again.\n");
-                        string typeKey = TypeKey(crashed[0].Trim());
-                        File.AppendAllText(SkipPath, typeKey + "\n");
-                        string[] parts = typeKey.Split('|');
-                        newlySkipped = crashed.Length > 1 ? crashed[1].Trim() : crashed[0].Trim();
-                        newlySkippedType = parts.Length == 2 ? parts[1] + " in " + parts[0] : typeKey;
-                    }
-                }
-                if (File.Exists(SkipPath))
-                    foreach (string line in File.ReadAllLines(SkipPath))
-                        if (line.Trim().Length > 0 && !line.StartsWith("#", StringComparison.Ordinal)) skipKeys.Add(line.Trim());
-            }
-            catch (Exception) { }
-        }
-
-        private void WriteGuard(string text)
-        {
-            try
-            {
-                if (guard == null)
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(GuardPath));
-                    guard = new FileStream(GuardPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
-                }
-                byte[] bytes = System.Text.Encoding.UTF8.GetBytes(text);
-                guard.SetLength(0);
-                guard.Write(bytes, 0, bytes.Length);
-                // To the operating system, so it survives the game process dying.
-                guard.Flush();
-            }
-            catch (Exception) { }
-        }
-
-        private void ClearGuard()
-        {
-            try
-            {
-                if (guard != null) { guard.Dispose(); guard = null; }
-                if (File.Exists(GuardPath)) File.Delete(GuardPath);
-            }
-            catch (Exception) { }
+            skipKeys = PatchGuard.LoadSkips(out newlySkipped, out newlySkippedType);
         }
 
         private int OwnerIndex(string owner)
@@ -335,7 +257,7 @@ namespace ValheimPerformanceMonitor
             return owners.Count - 1;
         }
 
-        private static IEnumerable<Type> SafeTypes(Assembly assembly)
+        internal static IEnumerable<Type> SafeTypes(Assembly assembly)
         {
             try { return assembly.GetTypes(); }
             catch (ReflectionTypeLoadException ex) { return ex.Types.Where(t => t != null); }
@@ -640,7 +562,7 @@ namespace ValheimPerformanceMonitor
         public void Dispose()
         {
             if (disposed) return;
-            ClearGuard();
+            PatchGuard.Clear();
             recording = false;
             disposed = true;
             bool failed = false;

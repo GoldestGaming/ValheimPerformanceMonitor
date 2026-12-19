@@ -2,7 +2,7 @@
 
 Posted as separate FAQ entries on the Hexium mod page (title = bold question, body = answer). Hexium lists them alphabetically.
 
-**How do I find the mod that makes my game stutter?** Run a Diagnose benchmark where the stutter happens. Its run on the History tab lists the mods whose own code takes the most time per frame. That is cost only: a mod that skips or rewrites game code, such as a performance mod, can save more time than it uses, so before removing a mod, compare normal runs with and without it. For single hitches, open Hitch causes on the Tools tab.
+**How do I find the mod that lowers my FPS?** Stand still in a busy spot in a solo world and run the Mod impact tool on the Tools tab. It switches each mod off and on in turn and says how much frame time it costs or saves. A Diagnose benchmark first puts the likeliest mods at the top of its list. Mods that rewrite game code (transpilers) can only be judged by comparing runs with and without them. For single hitches, open Hitch causes.
 
 **Does VPM slow my game?** Installed but idle, not measurably. Quick, Standard and Full benchmarks cost about 1% of frame time or less; Diagnose costs more. The live frame-time graph costs about 6% while it is on screen.
 

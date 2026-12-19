@@ -7,9 +7,9 @@ param([Parameter(Mandatory = $true)][string]$Dll, [Parameter(Mandatory = $true)]
 $ErrorActionPreference = 'Stop'
 [Reflection.Assembly]::LoadFrom($Cecil) | Out-Null
 
-# Types whose methods Harmony binds by name; GameHooks, ServerStats and DiagnoseProfiler register
+# Types whose methods Harmony binds by name; GameHooks, ServerStats, DiagnoseProfiler, ImpactGate and F2Replacement register
 # theirs with new HarmonyMethod(...), the rest carry [HarmonyPatch].
-$harmonyTypes = @('GameHooks', 'ServerStats', 'DiagnoseProfiler')
+$harmonyTypes = @('GameHooks', 'ServerStats', 'DiagnoseProfiler', 'ImpactGate', 'F2Replacement')
 
 function Test-Visible($method) {
     if (-not ($method.IsPublic -or $method.IsFamily -or $method.IsFamilyOrAssembly)) { return $false }

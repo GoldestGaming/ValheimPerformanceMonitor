@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- New tool, Mod impact: switches one mod's per-frame code off and on every few seconds while you stand still, and says how much frame time that mod really costs or saves, with FPS with and without it. Unlike the Diagnose ranking, it also counts time a mod saves, so it finds the mod that lowers your FPS. Test one mod or the top 10. Solo worlds only (single player, or hosting with nobody connected).
+- The overlay replaces Valheim's F2 panel: F2 steps it through Compact, Performance (main thread, render thread and GPU time, and what limits your FPS) and Network (server, players, ping, data and objects, as in the F2 panel). F9 still shows or hides it. Settings > Overlay > ReplaceF2 brings back the vanilla panel, which has the Kick buttons.
+
 ## 1.0.2
 
 - Diagnose: the ranking is now called "Time in mod code" and says it counts cost only. A mod that skips or rewrites game code, such as a performance mod, can save more than it costs, so a high place in the ranking is not a reason to remove it. Each listed mod shows how many game methods it rewrites.

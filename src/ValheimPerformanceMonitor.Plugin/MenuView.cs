@@ -1953,6 +1953,12 @@ namespace ValheimPerformanceMonitor
                 SetText(toolHelpText, "<b>" + tool.Label + "</b>  " + description);
             }
 
+            internal void ShowTool(VpmTool tool)
+            {
+                SelectTab(ToolsTab);
+                OpenTool(tool);
+            }
+
             private void OpenTool(VpmTool tool)
             {
                 if (tool == null) return;
