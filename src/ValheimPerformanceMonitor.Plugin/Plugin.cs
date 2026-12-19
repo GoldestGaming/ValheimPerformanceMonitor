@@ -95,6 +95,11 @@ namespace ValheimPerformanceMonitor
         private bool priorCameraCapture;
         private bool cameraCaptureStateSaved;
         private NativeMenuView nativeMenu;
+        // Closing hides the menu instead of destroying it; the next open in the same scene shows it again
+        // instead of rebuilding every page (135-440 ms in a large modpack). A scene change discards it.
+        private NativeMenuView keptMenu;
+        private GameObject keptBlocker;
+        private string keptScene;
         private BenchmarkResult latestSavedResult;
         private string latestSavedResultDirectory;
         internal const int ChoiceNameLimit = 32;
@@ -167,6 +172,8 @@ namespace ValheimPerformanceMonitor
             overlayKey.SettingChanged += OnHotkeyChanged;
             menuKey.SettingChanged += OnHotkeyChanged;
             RefreshOverlay(Clock, 0);
+            guiDriver = gameObject.AddComponent<GuiDriver>();
+            guiDriver.Owner = this;
             SceneManager.activeSceneChanged += OnSceneChanged;
             SceneManager.sceneLoaded += OnSceneLoaded;
             Logger.LogInfo("Valheim Performance Monitor " + ToolVersion + ": " + toggle.Value + " Start/Stop Benchmark, " + overlayKey.Value + " Overlay, " + menuKey.Value + " Menu.");
@@ -811,6 +818,7 @@ namespace ValheimPerformanceMonitor
         private void OnSceneChanged(Scene before, Scene after)
         {
             CloseMainMenu(false);
+            DropKeptMenu();
             if (preparing)
             {
                 preparing = false;
@@ -826,6 +834,7 @@ namespace ValheimPerformanceMonitor
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             CloseMainMenu(false);
+            DropKeptMenu();
             if (preparing)
             {
                 preparing = false;
@@ -863,6 +872,8 @@ namespace ValheimPerformanceMonitor
         {
             if (serverOnly) { BuiltInTools.Shutdown(); return; }
             CloseMainMenu();
+            DropKeptMenu();
+            if (guiDriver != null) Destroy(guiDriver);
             ReleaseGameInputBlockImmediately();
             SceneManager.activeSceneChanged -= OnSceneChanged;
             SceneManager.sceneLoaded -= OnSceneLoaded;
@@ -878,6 +889,8 @@ namespace ValheimPerformanceMonitor
         {
             if (serverOnly) return;
             CloseMainMenu();
+            DropKeptMenu();
+            if (guiDriver != null) guiDriver.enabled = false;
             ReleaseGameInputBlockImmediately();
             confirmCleanup = false;
             preparing = false;
@@ -886,9 +899,26 @@ namespace ValheimPerformanceMonitor
             environmentLock.ReleaseNow();
             benchmarkStatus.DisposeUI();
         }
-        private void OnGUI()
+        // Unity sends IMGUI events every frame to every enabled OnGUI, even with nothing to draw, so the
+        // drawing lives on its own component that is switched on only while the overlay, a tool's on-screen
+        // drawing or the menu needs it. It skips the Layout pass: nothing in VPM uses GUILayout.
+        private sealed class GuiDriver : MonoBehaviour
         {
-            if (serverOnly) return;
+            internal Plugin Owner;
+            private void Awake() { useGUILayout = false; }
+            private void OnGUI() { if (Owner != null) Owner.DrawGui(); }
+        }
+        private GuiDriver guiDriver;
+
+        private void LateUpdate()
+        {
+            if (guiDriver == null) return;
+            bool needed = mainMenuOpen || (!capture.IsRecording && (overlay || ToolServices.HasGui));
+            if (guiDriver.enabled != needed) guiDriver.enabled = needed;
+        }
+
+        private void DrawGui()
+        {
             // Key events stay with VPM while its menu is open, except while one of its text fields has
             // focus: TMP_InputField reads its characters from these same IMGUI events.
             bool typing = nativeMenu != null && nativeMenu.TypingInVpmField;
@@ -923,17 +953,21 @@ namespace ValheimPerformanceMonitor
             SetValheimMenuOpen(true);
             BlockUiInput();
             SetGameInputBlocked(true);
-            nativeMenu = new NativeMenuView(this);
-            if (!nativeMenu.Open(menuScenarioChoices, menuProfileChoices))
+            bool reused = keptMenu != null && inputBlocker != null && inputBlocker == keptBlocker;
+            nativeMenu = reused ? keptMenu : new NativeMenuView(this);
+            keptMenu = null;
+            keptBlocker = null;
+            if (!(reused ? nativeMenu.Reopen(menuScenarioChoices, menuProfileChoices) : nativeMenu.Open(menuScenarioChoices, menuProfileChoices)))
             {
                 Logger.LogError("Could not create the VPM menu from Valheim UI prefabs.");
+                nativeMenu = null;
                 CloseMainMenu();
                 return;
             }
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
             SyncMenuPause();
-            Logger.LogInfo("VPM menu built in " + openTimer.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture) + " ms.");
+            Logger.LogInfo((reused ? "VPM menu reopened in " : "VPM menu built in ") + openTimer.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture) + " ms.");
         }
 
         // Valheim's Menu.Show pauses the game. While a benchmark is warming up
@@ -976,8 +1010,9 @@ namespace ValheimPerformanceMonitor
             menuClosedFrame = Time.frameCount;
             menuClosedAt = Clock;
             SetValheimMenuOpen(false);
+            NativeMenuView closing = nativeMenu;
             nativeMenu = null;
-            RestoreUiInput();
+            RestoreUiInput(restoreCursor ? closing : null);
             if (cursorStateSaved)
             {
                 if (restoreCursor)
@@ -1089,6 +1124,13 @@ namespace ValheimPerformanceMonitor
                 savedEventSystem.sendNavigationEvents = true;
                 savedEventSystem.SetSelectedGameObject(null);
             }
+            if (keptBlocker != null && keptMenu != null && keptScene == SceneManager.GetActiveScene().name)
+            {
+                inputBlocker = keptBlocker;
+                inputBlocker.SetActive(true);
+                return;
+            }
+            DropKeptMenu();
             if (inputBlocker != null) Destroy(inputBlocker);
             inputBlocker = new GameObject("VPM Input Blocker", typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster), typeof(Image));
             var canvas = inputBlocker.GetComponent<Canvas>();
@@ -1105,13 +1147,23 @@ namespace ValheimPerformanceMonitor
             image.raycastTarget = true;
         }
 
-        private void RestoreUiInput()
+        private void DropKeptMenu()
+        {
+            if (keptBlocker != null) Destroy(keptBlocker);
+            keptBlocker = null;
+            keptMenu = null;
+        }
+
+        // keep: the menu that was showing, kept hidden for the next open; null destroys it.
+        private void RestoreUiInput(NativeMenuView keep)
         {
             if (savedEventSystem != null)
             {
                 savedEventSystem.sendNavigationEvents = priorNavigationEvents;
+                // A hidden VPM button left selected would stop the game's menus picking their default focus.
                 if (priorSelectedObject != null && priorSelectedObject.activeInHierarchy)
                     savedEventSystem.SetSelectedGameObject(priorSelectedObject);
+                else savedEventSystem.SetSelectedGameObject(null);
             }
             if (inputModuleEnabledStateSaved && savedEventSystem != null)
             {
@@ -1128,7 +1180,14 @@ namespace ValheimPerformanceMonitor
             if (inputBlocker != null)
             {
                 inputBlocker.SetActive(false);
-                Destroy(inputBlocker);
+                if (keep != null)
+                {
+                    DropKeptMenu();
+                    keptBlocker = inputBlocker;
+                    keptMenu = keep;
+                    keptScene = SceneManager.GetActiveScene().name;
+                }
+                else Destroy(inputBlocker);
                 inputBlocker = null;
             }
         }

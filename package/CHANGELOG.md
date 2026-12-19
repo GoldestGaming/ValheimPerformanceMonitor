@@ -4,7 +4,10 @@
 
 - Diagnose: the ranking is now called "Time in mod code" and says it counts cost only. A mod that skips or rewrites game code, such as a performance mod, can save more than it costs, so a high place in the ranking is not a reason to remove it. Each listed mod shows how many game methods it rewrites.
 - Hotkeys: the key-conflict list updates when any mod's keys change, not only VPM's, and leaves out the copies of other mods' keys that a key manager mod keeps.
-- Smaller icon; the download is about 85 kB smaller.
+- The menu opens faster: closing it keeps it ready, so opening it again in the same place skips the rebuild, and the first open finds the game's art in one pass.
+- The History and Tools tabs read saved runs once and reuse them until a run changes, and update only while they are shown.
+- Smoother frames: VPM's on-screen drawing runs only while the overlay, the menu or a tool's graph is up, and the overlay re-measures only when its text changes.
+- Smaller download: a smaller icon and a leaner DLL.
 
 ## 1.0.1
 

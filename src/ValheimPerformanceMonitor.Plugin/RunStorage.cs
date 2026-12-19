@@ -32,6 +32,60 @@ namespace ValheimPerformanceMonitor
             }
         }
 
+        // Each run's session.json parsed once: the menu reads the newest run on every open and History
+        // lists every run, and a Diagnose run's session.json can be hundreds of kB. An entry is reused
+        // only while session.json and complete.txt keep their size and write time.
+        private sealed class ParsedRun
+        {
+            internal DateTime SessionTime, CompleteTime;
+            internal long SessionLength;
+            internal bool Valid;
+            internal HashSet<string> Known;
+            internal JObject Metadata;
+            internal BenchmarkResult Result;
+        }
+        private static readonly Dictionary<string, ParsedRun> parsedRuns = new Dictionary<string, ParsedRun>(StringComparer.OrdinalIgnoreCase);
+
+        private static ParsedRun Parse(string full)
+        {
+            var session = new FileInfo(Path.Combine(full, "session.json"));
+            var complete = new FileInfo(Path.Combine(full, "complete.txt"));
+            ParsedRun parsed;
+            lock (parsedRuns)
+                if (parsedRuns.TryGetValue(full, out parsed) && parsed.SessionTime == session.LastWriteTimeUtc
+                    && parsed.SessionLength == session.Length && parsed.CompleteTime == complete.LastWriteTimeUtc) return parsed;
+            parsed = new ParsedRun { SessionTime = session.LastWriteTimeUtc, SessionLength = session.Length, CompleteTime = complete.LastWriteTimeUtc };
+            if (File.ReadAllText(complete.FullName) == "All benchmark files written successfully.")
+            {
+                try
+                {
+                    JObject metadata = JObject.Parse(File.ReadAllText(session.FullName));
+                    int? schema = (int?)metadata["schemaVersion"];
+                    parsed.Valid = schema >= 1 && schema <= 4 &&
+                        (string)metadata["timingSource"] == "Unity.Time.unscaledDeltaTime" &&
+                        (string)metadata["rawFramesFile"] == "frames.csv" && metadata["toolVersion"] != null;
+                    parsed.Known = RunFiles(metadata);
+                    if (parsed.Valid) parsed.Metadata = metadata;
+                }
+                catch (Newtonsoft.Json.JsonException) { parsed.Valid = false; }
+            }
+            lock (parsedRuns) parsedRuns[full] = parsed;
+            return parsed;
+        }
+
+        // The run's result, deserialized on first use from the already-parsed session.json.
+        private static BenchmarkResult CachedResult(string run)
+        {
+            ParsedRun parsed = Parse(Path.GetFullPath(run));
+            if (!parsed.Valid) return null;
+            if (parsed.Result == null && parsed.Metadata != null)
+            {
+                parsed.Result = parsed.Metadata.ToObject<BenchmarkResult>(JsonSerializer.Create(ReadSettings));
+                parsed.Metadata = null;
+            }
+            return parsed.Result;
+        }
+
         public static int Prune(string root, int keepNewest, string protectedRun = null)
         {
             if (keepNewest < 0) throw new ArgumentOutOfRangeException(nameof(keepNewest));
@@ -58,7 +112,7 @@ namespace ValheimPerformanceMonitor
             {
                 try
                 {
-                    BenchmarkResult result = JsonConvert.DeserializeObject<BenchmarkResult>(File.ReadAllText(Path.Combine(run, "session.json")), ReadSettings);
+                    BenchmarkResult result = CachedResult(run);
                     if (result == null || result.Statistics == null) continue;
                     runDirectory = run;
                     return result;
@@ -74,6 +128,9 @@ namespace ValheimPerformanceMonitor
             var runs = new List<SavedRun>();
             root = Path.GetFullPath(root);
             if (!Directory.Exists(root) || !SafePath(root)) return runs;
+            // Forget runs whose folders were deleted outside VPM.
+            lock (parsedRuns)
+                foreach (string gone in parsedRuns.Keys.Where(k => !Directory.Exists(k)).ToList()) parsedRuns.Remove(gone);
             foreach (string day in Directory.GetDirectories(root).OrderByDescending(p => p, StringComparer.Ordinal))
             {
                 DateTime date;
@@ -84,18 +141,13 @@ namespace ValheimPerformanceMonitor
                     if (!Eligible(root, run)) continue;
                     try
                     {
-                        BenchmarkResult result = JsonConvert.DeserializeObject<BenchmarkResult>(File.ReadAllText(Path.Combine(run, "session.json")), ReadSettings);
+                        BenchmarkResult result = CachedResult(run);
                         if (result != null && result.Statistics != null) runs.Add(new SavedRun(run, result));
                     }
                     catch (Exception) { }
                 }
             }
             return runs;
-        }
-
-        public static BenchmarkResult ReadResult(string run)
-        {
-            return JsonConvert.DeserializeObject<BenchmarkResult>(File.ReadAllText(Path.Combine(run, "session.json")), ReadSettings);
         }
 
         private static bool SafePath(string path)
@@ -107,14 +159,15 @@ namespace ValheimPerformanceMonitor
         }
 
         // A run folder that cannot be read (locked, no access) is skipped, never listed or deleted.
-        private static bool Eligible(string root, string path)
+        // fresh: read the files again instead of using the parse cache (used right before a deletion).
+        private static bool Eligible(string root, string path, bool fresh = false)
         {
-            try { return EligibleRun(root, path); }
+            try { return EligibleRun(root, path, fresh); }
             catch (IOException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
         }
 
-        private static bool EligibleRun(string root, string path)
+        private static bool EligibleRun(string root, string path, bool fresh)
         {
             string full = Path.GetFullPath(path);
             string prefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -130,29 +183,26 @@ namespace ValheimPerformanceMonitor
             var entries = directory.GetFileSystemInfos();
             if (entries.Any(e => (e.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) ||
                 Files.Any(f => !entries.Any(e => e.Name == f))) return false;
-            if (File.ReadAllText(Path.Combine(full, "complete.txt")) != "All benchmark files written successfully.") return false;
-            try
-            {
-                var metadata = JObject.Parse(File.ReadAllText(Path.Combine(full, "session.json")));
-                int? schema = (int?)metadata["schemaVersion"];
-                if (!(schema >= 1 && schema <= 4) ||
-                    (string)metadata["timingSource"] != "Unity.Time.unscaledDeltaTime" ||
-                    (string)metadata["rawFramesFile"] != "frames.csv" || metadata["toolVersion"] == null) return false;
-                // Any file the run did not write itself (KEEP.txt, a user's notes) protects the run.
-                var known = RunFiles(full);
-                return entries.All(e => known.Contains(e.Name));
-            }
-            catch (Newtonsoft.Json.JsonException) { return false; }
+            if (fresh) lock (parsedRuns) parsedRuns.Remove(full);
+            ParsedRun parsed = Parse(full);
+            // Any file the run did not write itself (KEEP.txt, a user's notes) protects the run.
+            return parsed.Valid && entries.All(e => parsed.Known.Contains(e.Name));
         }
 
         // The files a run wrote: the fixed set, the 0.5.0 optional files and, from schema 4, the
         // files listed in collection.files (tool output). Names with folders or KEEP.txt never count.
         private static HashSet<string> RunFiles(string run)
         {
+            try { return RunFiles(JObject.Parse(File.ReadAllText(Path.Combine(run, "session.json")))); }
+            catch (Newtonsoft.Json.JsonException) { return RunFiles((JObject)null); }
+            catch (IOException) { return RunFiles((JObject)null); }
+        }
+
+        private static HashSet<string> RunFiles(JObject metadata)
+        {
             var known = new HashSet<string>(Files.Concat(OptionalFiles), StringComparer.Ordinal);
-            try
+            if (metadata != null)
             {
-                var metadata = JObject.Parse(File.ReadAllText(Path.Combine(run, "session.json")));
                 JArray listed = metadata["collection"] == null ? null : metadata["collection"]["files"] as JArray;
                 if (listed != null)
                     foreach (JToken token in listed.Take(256))
@@ -163,8 +213,6 @@ namespace ValheimPerformanceMonitor
                             known.Add(name);
                     }
             }
-            catch (Newtonsoft.Json.JsonException) { }
-            catch (IOException) { }
             return known;
         }
 
@@ -187,13 +235,14 @@ namespace ValheimPerformanceMonitor
             int removed = 0;
             foreach (string run in runs.Skip(keep))
             {
-                if (!Eligible(root, run)) continue; // Recheck directly before deletion.
+                if (!Eligible(root, run, true)) continue; // Recheck from disk directly before deletion.
                 foreach (string file in RunFiles(run))
                 {
                     string path = Path.Combine(run, file);
                     if (File.Exists(path)) File.Delete(path);
                 }
                 Directory.Delete(run, false);
+                lock (parsedRuns) parsedRuns.Remove(Path.GetFullPath(run));
                 removed++;
                 string day = Path.GetDirectoryName(run);
                 if (SafePath(day) && Directory.GetFileSystemEntries(day).Length == 0) Directory.Delete(day, false);

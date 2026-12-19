@@ -8,7 +8,7 @@ namespace ValheimPerformanceMonitor
     // One home for the tool version: the plugin attribute and every export read it.
     internal static class VersionInfo
     {
-        public const string Tool = "1.0.1";
+        public const string Tool = "1.0.2";
     }
 
     // Top-level wire names stay compatible with previous exports.

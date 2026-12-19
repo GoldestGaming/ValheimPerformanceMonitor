@@ -115,18 +115,6 @@ namespace ValheimPerformanceMonitor
             private static NativeDropdownStyle cachedDropdownStyle;
             private static NativeControlStyle cachedControlStyle;
             private static string cachedStyleScene;
-            private static readonly System.Collections.Generic.Dictionary<string, UnityEngine.Object> assetCache = new System.Collections.Generic.Dictionary<string, UnityEngine.Object>();
-
-            // A stored null is a miss for that scene; a destroyed object compares equal to null but is not a null reference.
-            private static bool TryCachedAsset<T>(string key, out T found) where T : UnityEngine.Object
-            {
-                UnityEngine.Object cached;
-                found = null;
-                if (!assetCache.TryGetValue(key + "|" + SceneManager.GetActiveScene().name, out cached)) return false;
-                if (ReferenceEquals(cached, null)) return true;
-                found = cached as T;
-                return found != null;
-            }
 
             // Styling sources taken from one of Valheim's own TMP_Dropdowns (e.g. the Settings dialog).
             private sealed class NativeDropdownStyle
@@ -142,6 +130,23 @@ namespace ValheimPerformanceMonitor
             }
 
             internal NativeMenuView(Plugin plugin) { owner = plugin; }
+
+            // Shows a menu kept from an earlier open: fresh choices and values, the Benchmark tab, nothing half-done.
+            internal bool Reopen(string[] scenarioChoices, string[] profileChoices)
+            {
+                if (panel == null || backdrop == null) return false;
+                if (!scenarios.SequenceEqual(scenarioChoices)) { scenarios = scenarioChoices; BuildNameDropdown(true); }
+                if (!profiles.SequenceEqual(profileChoices)) { profiles = profileChoices; BuildNameDropdown(false); }
+                backdrop.color = new Color(0, 0, 0, 0.68f);
+                GraphicRaycaster raycaster = backdrop.GetComponent<GraphicRaycaster>();
+                if (raycaster != null) raycaster.enabled = true;
+                panel.SetActive(true);
+                historyLoadedFor = null;
+                wasTyping = false;
+                ShowSettingHelp(null);
+                SelectTab(0);
+                return true;
+            }
 
             internal bool Open(string[] scenarioChoices, string[] profileChoices)
             {
@@ -279,7 +284,6 @@ namespace ValheimPerformanceMonitor
                 BuildSettings();
                 currentParent = panel.transform;
                 SelectTab(0);
-                Refresh(true);
                 return true;
             }
 
@@ -333,6 +337,7 @@ namespace ValheimPerformanceMonitor
                 for (int i = 0; i < tabButtons.Length; i++)
                     if (tabButtons[i] != null) SetSelectedTint(tabButtons[i], i == activeTab);
                 if (tabButtons[activeTab] != null) SetKeyboardFocus(tabButtons[activeTab]);
+                if (stateText != null) Refresh(true);
             }
 
             // top: x and top-edge y of the list in benchmarkPage space. Rows stay Buttons in keyboardButtons;
@@ -2308,10 +2313,11 @@ namespace ValheimPerformanceMonitor
                 stage = "settings";
                 if (settingsGroup != null) settingsGroup.interactable = !locked;
                 RefreshSettings();
+                // Hidden tabs wait: SelectTab refreshes the tab it shows.
                 stage = "history";
-                RefreshHistory(locked);
+                if (activeTab == 1) RefreshHistory(locked);
                 stage = "tools";
-                RefreshTools(locked);
+                if (activeTab == ToolsTab) RefreshTools(locked);
                 stage = "status and labels";
                 SetText(stateText, state);
                 SetText(durationText, owner.seconds.Value.ToString("F0", CultureInfo.InvariantCulture) + " seconds");
@@ -2747,32 +2753,37 @@ namespace ValheimPerformanceMonitor
                 button.colors = colors;
             }
 
+            // One walk per asset type and scene builds a name index; every later lookup is a dictionary hit.
+            private static string assetIndexScene;
+            private static System.Collections.Generic.Dictionary<string, Sprite> spriteIndex;
+            private static System.Collections.Generic.Dictionary<string, Material> materialIndex;
+
+            private static System.Collections.Generic.Dictionary<string, T> AssetIndex<T>(ref System.Collections.Generic.Dictionary<string, T> index) where T : UnityEngine.Object
+            {
+                string scene = SceneManager.GetActiveScene().name;
+                if (assetIndexScene != scene) { assetIndexScene = scene; spriteIndex = null; materialIndex = null; }
+                if (index != null) return index;
+                index = new System.Collections.Generic.Dictionary<string, T>(StringComparer.OrdinalIgnoreCase);
+                foreach (T asset in Resources.FindObjectsOfTypeAll<T>())
+                    if (asset != null && !index.ContainsKey(asset.name)) index[asset.name] = asset;
+                return index;
+            }
+
             private static Sprite FindNativeSprite(params string[] names)
             {
-                string key = "sprite:" + string.Join(",", names);
-                Sprite found;
-                if (TryCachedAsset(key, out found)) return found;
-                Sprite[] sprites = Resources.FindObjectsOfTypeAll<Sprite>();
+                System.Collections.Generic.Dictionary<string, Sprite> index = AssetIndex(ref spriteIndex);
                 foreach (string name in names)
                 {
-                    foreach (Sprite sprite in sprites)
-                        if (sprite != null && string.Equals(sprite.name, name, StringComparison.OrdinalIgnoreCase)) { found = sprite; break; }
-                    if (found != null) break;
+                    Sprite found;
+                    if (index.TryGetValue(name, out found) && found != null) return found;
                 }
-                assetCache[key + "|" + SceneManager.GetActiveScene().name] = found;
-                return found;
+                return null;
             }
 
             private static Material FindNativeMaterial(string name)
             {
-                string key = "material:" + name;
                 Material found;
-                if (TryCachedAsset(key, out found)) return found;
-                Material[] materials = Resources.FindObjectsOfTypeAll<Material>();
-                foreach (Material material in materials)
-                    if (material != null && string.Equals(material.name, name, StringComparison.OrdinalIgnoreCase)) { found = material; break; }
-                assetCache[key + "|" + SceneManager.GetActiveScene().name] = found;
-                return found;
+                return AssetIndex(ref materialIndex).TryGetValue(name, out found) && found != null ? found : null;
             }
 
             private static Button FindTemplateButton()

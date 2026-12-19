@@ -16,6 +16,7 @@ namespace ValheimPerformanceMonitor.Tools
         internal static readonly ManualLogSource Log = Logger.CreateLogSource("VPM Tools");
         // Drawn from the plugin's OnGUI while not recording and the menu is closed.
         internal static event Action Gui;
+        internal static bool HasGui { get { return Gui != null; } }
 
         internal static string Folder(string sub)
         {

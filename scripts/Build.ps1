@@ -27,6 +27,7 @@ $unity = 'mscorlib','System','System.Core','netstandard','UnityEngine','UnityEng
 $bepinex = (Join-Path $core 'BepInEx.dll'), (Join-Path $core '0Harmony.dll')
 
 $plugin = Compile 'ValheimPerformanceMonitor' ((Sources 'ValheimPerformanceMonitor.Core') + (Sources 'ValheimPerformanceMonitor.Plugin')) ($unity + $bepinex)
+& (Join-Path $PSScriptRoot 'Strip-ParameterNames.ps1') -Dll $plugin -Cecil (Join-Path $core 'Mono.Cecil.dll')
 $base = 'mscorlib','System','System.Core' | ForEach-Object { Join-Path $managed "$_.dll" }
 Compile 'ValheimPerformanceMonitor.Preloader' (Sources 'ValheimPerformanceMonitor.Preloader') ($base + (Join-Path $core 'BepInEx.dll') + (Join-Path $core 'Mono.Cecil.dll')) | Out-Null
 Compile 'VpmExampleTool' (Sources 'VpmExampleTool') ($unity + $bepinex + $plugin) | Out-Null

@@ -18,6 +18,8 @@ namespace ValheimPerformanceMonitor
 
         public void SetText(string text)
         {
+            // Same text: keep the measured layout (only a new number re-measures).
+            if (text == content.text) return;
             content.text = text;
             dirty = true;
         }
